@@ -286,6 +286,19 @@ auto run() -> int {
 
       SDL_GPURenderPass* render_pass = SDL_BeginGPURenderPass(command_buffer, &color_target_info, 1, nullptr);
 
+      SDL_BindGPUGraphicsPipeline(render_pass, graphics_pipeline);
+
+      std::array buffer_bindings{
+        SDL_GPUBufferBinding{
+          .buffer = vertex_buffer,
+          .offset = 0,
+        },
+      };
+
+      SDL_BindGPUVertexBuffers(render_pass, 0, buffer_bindings.data(), 1);
+
+      SDL_DrawGPUPrimitives(render_pass, 3, 1, 0, 0);
+
       SDL_EndGPURenderPass(render_pass);
 
       SDL_SubmitGPUCommandBuffer(command_buffer);
