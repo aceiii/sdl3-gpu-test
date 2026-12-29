@@ -1,9 +1,21 @@
+#include <array>
 #include <argparse/argparse.hpp>
 #include <magic_enum/magic_enum.hpp>
 #include <spdlog/spdlog.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
 
+
+struct Vertex {
+  float x, y, z;
+  float r, g, b, a;
+};
+
+constexpr std::array vertices{
+  Vertex{0.0f, 0.5f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f},     // top vertex
+  Vertex{-0.5f, -0.5f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f},   // bottom left vertex
+  Vertex{0.5f, -0.5f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f}     // bottom right vertex
+};
 
 static bool set_logging_level(const std::string &level_name) {
   auto level = magic_enum::enum_cast<spdlog::level>(level_name);
@@ -72,13 +84,156 @@ auto run() -> int {
   }
 
 
-  SDL_GPUDevice* device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, true, nullptr);
+  SDL_GPUDevice* device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL | SDL_GPU_SHADERFORMAT_METALLIB, true, nullptr);
   if (!device) {
     spdlog::error("Failed to create gpu device: {}", SDL_GetError());
     return 1;
   }
 
   SDL_ClaimWindowForGPUDevice(device, window);
+
+
+  size_t vertex_code_size;
+  // void* vertex_code = SDL_LoadFile("shaders/vertex.spv", &vertex_code_size);
+  void* vertex_code = SDL_LoadFile("shaders/vertex.metal", &vertex_code_size);
+
+  SDL_GPUShaderCreateInfo vertex_info{
+    .code = (Uint8*)vertex_code,
+    .code_size = vertex_code_size,
+    // .entrypoint = "main",
+    .entrypoint = "main0",
+    // .format = SDL_GPU_SHADERFORMAT_SPIRV,
+    .format = SDL_GPU_SHADERFORMAT_MSL,
+    .stage = SDL_GPU_SHADERSTAGE_VERTEX,
+    .num_samplers = 0,
+    .num_storage_buffers = 0,
+    .num_storage_textures = 0,
+    .num_uniform_buffers = 0,
+  };
+
+  SDL_GPUShader* vertex_shader = SDL_CreateGPUShader(device, &vertex_info);
+
+  SDL_free(vertex_code);
+
+  size_t fragment_code_size;
+  // void* fragment_code = SDL_LoadFile("shaders/fragment.spv", &fragment_code_size);
+  void* fragment_code = SDL_LoadFile("shaders/fragment.metal", &fragment_code_size);
+
+  SDL_GPUShaderCreateInfo fragment_info{
+    .code = (Uint8*)fragment_code,
+    .code_size = fragment_code_size,
+    // .entrypoint = "main",
+    .entrypoint = "main0",
+    // .format = SDL_GPU_SHADERFORMAT_SPIRV,
+    .format = SDL_GPU_SHADERFORMAT_MSL,
+    .stage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+    .num_samplers = 0,
+    .num_storage_buffers = 0,
+    .num_storage_textures = 0,
+    .num_uniform_buffers = 0,
+  };
+
+  SDL_GPUShader* fragment_shader = SDL_CreateGPUShader(device, &fragment_info);
+
+  SDL_free(fragment_code);
+
+  SDL_GPUGraphicsPipelineCreateInfo pipeline_info{
+    .vertex_shader = vertex_shader,
+    .fragment_shader = fragment_shader,
+    .primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
+  };
+
+  std::array vertex_buffer_descriptions{
+    SDL_GPUVertexBufferDescription{
+      .slot = 0,
+      .input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX,
+      .instance_step_rate = 0,
+      .pitch = sizeof(Vertex),
+    },
+  };
+
+  pipeline_info.vertex_input_state.num_vertex_buffers = vertex_buffer_descriptions.size();
+  pipeline_info.vertex_input_state.vertex_buffer_descriptions = vertex_buffer_descriptions.data();
+
+  std::array vertex_attributes{
+    SDL_GPUVertexAttribute{
+      .buffer_slot = 0,
+      .location = 0,
+      .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3,
+      .offset = 0,
+    },
+    SDL_GPUVertexAttribute{
+      .buffer_slot = 0,
+      .location = 1,
+      .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4,
+      .offset = sizeof(float) * 3,
+    },
+  };
+
+  pipeline_info.vertex_input_state.num_vertex_attributes = vertex_attributes.size();
+  pipeline_info.vertex_input_state.vertex_attributes = vertex_attributes.data();
+
+  std::array color_target_descriptions{
+    SDL_GPUColorTargetDescription{
+      .blend_state = {
+        .enable_blend = true,
+        .color_blend_op = SDL_GPU_BLENDOP_ADD,
+        .alpha_blend_op = SDL_GPU_BLENDOP_ADD,
+        .src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA,
+        .dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+        .src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA,
+        .dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+      },
+      .format = SDL_GetGPUSwapchainTextureFormat(device, window),
+    },
+  };
+
+  pipeline_info.target_info.num_color_targets = color_target_descriptions.size();
+  pipeline_info.target_info.color_target_descriptions = color_target_descriptions.data();
+
+  SDL_GPUGraphicsPipeline* graphics_pipeline = SDL_CreateGPUGraphicsPipeline(device, &pipeline_info);
+
+  SDL_ReleaseGPUShader(device, vertex_shader);
+  SDL_ReleaseGPUShader(device, fragment_shader);
+
+  SDL_GPUBufferCreateInfo buffer_info{
+    .size = sizeof(vertices),
+    .usage = SDL_GPU_BUFFERUSAGE_VERTEX,
+  };
+
+  SDL_GPUBuffer* vertex_buffer = SDL_CreateGPUBuffer(device, &buffer_info);
+
+  SDL_GPUTransferBufferCreateInfo transfer_info{
+    .size = sizeof(vertices),
+    .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+  };
+
+  SDL_GPUTransferBuffer* transfer_buffer = SDL_CreateGPUTransferBuffer(device, &transfer_info);
+
+  Vertex* data = (Vertex*)SDL_MapGPUTransferBuffer(device, transfer_buffer, false);
+
+  SDL_memcpy(data, vertices.data(), sizeof(vertices));
+
+  SDL_UnmapGPUTransferBuffer(device, transfer_buffer);
+
+  SDL_GPUCommandBuffer* command_buffer = SDL_AcquireGPUCommandBuffer(device);
+  SDL_GPUCopyPass* copy_pass = SDL_BeginGPUCopyPass(command_buffer);
+
+  SDL_GPUTransferBufferLocation location{
+    .transfer_buffer = transfer_buffer,
+    .offset = 0,
+  };
+
+  SDL_GPUBufferRegion region{
+    .buffer = vertex_buffer,
+    .size = sizeof(vertices),
+    .offset = 0,
+  };
+
+  SDL_UploadToGPUBuffer(copy_pass, &location, &region, true);
+
+  SDL_EndGPUCopyPass(copy_pass);
+  SDL_SubmitGPUCommandBuffer(command_buffer);
 
   SDL_Event event;
   bool quit = false;
@@ -140,6 +295,11 @@ auto run() -> int {
   for (auto child_window: child_windows) {
     SDL_DestroyWindow(child_window);
   }
+
+  SDL_ReleaseGPUBuffer(device, vertex_buffer);
+  SDL_ReleaseGPUTransferBuffer(device, transfer_buffer);
+
+  SDL_ReleaseGPUGraphicsPipeline(device, graphics_pipeline);
 
   SDL_DestroyGPUDevice(device);
   SDL_DestroyWindow(window);
