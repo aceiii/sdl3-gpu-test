@@ -83,6 +83,7 @@ auto run() -> int {
     return 1;
   }
 
+  SDL_RaiseWindow(window);
 
   SDL_GPUDevice* device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL | SDL_GPU_SHADERFORMAT_METALLIB, true, nullptr);
   if (!device) {
@@ -95,7 +96,8 @@ auto run() -> int {
 
   size_t vertex_code_size;
   // void* vertex_code = SDL_LoadFile("shaders/vertex.spv", &vertex_code_size);
-  void* vertex_code = SDL_LoadFile("shaders/vertex.metal", &vertex_code_size);
+  // void* vertex_code = SDL_LoadFile("shaders/vertex.metal", &vertex_code_size);
+  void* vertex_code = SDL_LoadFile("shaders/vertex.metallib", &vertex_code_size);
 
   SDL_GPUShaderCreateInfo vertex_info{
     .code = (Uint8*)vertex_code,
@@ -103,7 +105,8 @@ auto run() -> int {
     // .entrypoint = "main",
     .entrypoint = "main0",
     // .format = SDL_GPU_SHADERFORMAT_SPIRV,
-    .format = SDL_GPU_SHADERFORMAT_MSL,
+    // .format = SDL_GPU_SHADERFORMAT_MSL,
+    .format = SDL_GPU_SHADERFORMAT_METALLIB,
     .stage = SDL_GPU_SHADERSTAGE_VERTEX,
     .num_samplers = 0,
     .num_storage_buffers = 0,
@@ -117,7 +120,8 @@ auto run() -> int {
 
   size_t fragment_code_size;
   // void* fragment_code = SDL_LoadFile("shaders/fragment.spv", &fragment_code_size);
-  void* fragment_code = SDL_LoadFile("shaders/fragment.metal", &fragment_code_size);
+  // void* fragment_code = SDL_LoadFile("shaders/fragment.metal", &fragment_code_size);
+  void* fragment_code = SDL_LoadFile("shaders/fragment.metallib", &fragment_code_size);
 
   SDL_GPUShaderCreateInfo fragment_info{
     .code = (Uint8*)fragment_code,
@@ -125,7 +129,8 @@ auto run() -> int {
     // .entrypoint = "main",
     .entrypoint = "main0",
     // .format = SDL_GPU_SHADERFORMAT_SPIRV,
-    .format = SDL_GPU_SHADERFORMAT_MSL,
+    // .format = SDL_GPU_SHADERFORMAT_MSL,
+    .format = SDL_GPU_SHADERFORMAT_METALLIB,
     .stage = SDL_GPU_SHADERSTAGE_FRAGMENT,
     .num_samplers = 0,
     .num_storage_buffers = 0,
