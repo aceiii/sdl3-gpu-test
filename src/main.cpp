@@ -2,6 +2,7 @@
 #include <magic_enum/magic_enum.hpp>
 #include <spdlog/spdlog.h>
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_gpu.h>
 
 
 static bool set_logging_level(const std::string &level_name) {
@@ -44,6 +45,7 @@ auto run() -> int {
       case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: return "SDL_EVENT_WINDOW_LEAVE_FULLSCREEN";
       case SDL_EVENT_WINDOW_DESTROYED: return "SDL_EVENT_WINDOW_DESTROYED";
       default:
+        buffer.clear();
         std::format_to(std::back_inserter(buffer), "0x{:X}", event_type);
         return buffer;
     }
@@ -63,17 +65,20 @@ auto run() -> int {
     return 1;
   }
 
-  SDL_Window *window = SDL_CreateWindow("Toy UI", 600, 400, SDL_WINDOW_RESIZABLE);
+  SDL_Window *window = SDL_CreateWindow("SDL3 GPU Test", 600, 400, SDL_WINDOW_RESIZABLE);
   if (!window) {
     spdlog::error("Failed to create window: {}", SDL_GetError());
     return 1;
   }
 
-  SDL_Surface *surface = SDL_GetWindowSurface(window);
-  if (!surface) {
-    spdlog::error("Failed to get window surface: {}", SDL_GetError());
+
+  SDL_GPUDevice* device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, true, nullptr);
+  if (!device) {
+    spdlog::error("Failed to create gpu device: {}", SDL_GetError());
     return 1;
   }
+
+  SDL_ClaimWindowForGPUDevice(device, window);
 
   SDL_Event event;
   bool quit = false;
@@ -95,53 +100,40 @@ auto run() -> int {
           break;
         }
         case SDL_EVENT_WINDOW_RESIZED:
-          SDL_DestroySurface(surface);
-          surface = SDL_GetWindowSurface(window);
           redraw = true;
           break;
         case SDL_EVENT_MOUSE_MOTION: redraw = true; break;
-        case SDL_EVENT_KEY_UP:
-          if (event.key.key == SDLK_N && event.key.mod & SDL_KMOD_GUI) {
-            if (SDL_Window *new_window = SDL_CreatePopupWindow(window, 150, 150, 300, 300, 0); !new_window) {
-              spdlog::error("Failed to create child window: {}", SDL_GetError());
-            } else {
-              child_windows.push_back(new_window);
-            }
-          }
-          else if (event.key.key == SDLK_S && event.key.mod & SDL_KMOD_GUI) {
-            SDL_ShowSaveFileDialog([] (void* userdata, const char* const *fileList, int filter) {
-              auto current = fileList;
-              auto file = *current;
-              while (file) {
-                spdlog::info("Selected files: {}", *current);
-                current++;
-                file = *current;
-              }
-            }, static_cast<void*>(window), window, nullptr, 0, nullptr);
-          }
-          else if (event.key.key == SDLK_O && event.key.mod & SDL_KMOD_GUI) {
-            SDL_ShowOpenFileDialog([] (void* userdata, const char* const *fileList, int filter) {
-              auto current = fileList;
-              auto file = *current;
-              while (file) {
-                spdlog::info("Selected files: {}", *current);
-                current++;
-                file = *current;
-              }
-            }, static_cast<void*>(window), window, nullptr, 0, nullptr, true);
-          }
-          break;
         default:
           spdlog::info("Unhandled event: {}", eventName(event.type));
           break;
       }
     }
 
-    if (redraw) {
-      // update
-      fillWithNoise(surface);
-      SDL_UpdateWindowSurface(window);
-      redraw = false;
+    // UPDATE
+    {
+      SDL_GPUCommandBuffer* command_buffer = SDL_AcquireGPUCommandBuffer(device);
+
+      SDL_GPUTexture* swapchain_texture;
+      Uint32 width, height;
+      SDL_WaitAndAcquireGPUSwapchainTexture(command_buffer, window, &swapchain_texture, &width, &height);
+
+      if (!swapchain_texture) {
+        SDL_SubmitGPUCommandBuffer(command_buffer);
+        continue;
+      }
+
+      SDL_GPUColorTargetInfo color_target_info{
+        .clear_color = {240/255.0f, 240/255.0f, 240/255.0f, 255/255.0f},
+        .load_op = SDL_GPU_LOADOP_CLEAR,
+        .store_op = SDL_GPU_STOREOP_STORE,
+        .texture = swapchain_texture,
+      };
+
+      SDL_GPURenderPass* render_pass = SDL_BeginGPURenderPass(command_buffer, &color_target_info, 1, nullptr);
+
+      SDL_EndGPURenderPass(render_pass);
+
+      SDL_SubmitGPUCommandBuffer(command_buffer);
     }
   }
 
@@ -149,7 +141,7 @@ auto run() -> int {
     SDL_DestroyWindow(child_window);
   }
 
-  SDL_DestroySurface(surface);
+  SDL_DestroyGPUDevice(device);
   SDL_DestroyWindow(window);
   SDL_Quit();
 
